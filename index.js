@@ -13,6 +13,7 @@ const {HTTPSnippet, availableTargets} = require('httpsnippet');
 const OpenAPISampler = require('openapi-sampler');
 const { getMediaSample, resolveReference } = require('./openapi-examples');
 const httpStatusCodes = require('builtin-status-codes');
+require('./powershell').install();
 
 /**
  * Return snippets for endpoint identified using path and method in the given
