@@ -279,3 +279,43 @@ test('prototype-named API keys use placeholders and own overrides', t => {
   }
   t.end();
 });
+
+test('PowerShell snippets emit header, body and cookie values as verbatim literals', t => {
+  const {HTTPSnippet} = require('httpsnippet');
+  const {psLiteral} = require('../powershell');
+  const har = {
+    method: 'POST', url: 'http://127.0.0.1:8080/submissions', httpVersion: 'HTTP/1.1', queryString: [],
+    cookies: [{name: 'c', value: "a'b$x"}],
+    headers: [{name: 'Authorization', value: 'Bearer t0k$n`"'}, {name: 'Content-Type', value: 'application/json'}],
+    headersSize: -1, bodySize: -1,
+    postData: {mimeType: 'application/json', text: '{"a":"O\'Reilly $x \u2019"}'},
+  };
+  for (const client of ['restmethod', 'webrequest']) {
+    const code = new HTTPSnippet(har).convert('powershell', client);
+    t.ok(code.includes("$headers.Add('Authorization', 'Bearer t0k$n`\"')"), client + ': header is single-quoted');
+    t.ok(code.includes("-Body '{\"a\":\"O''Reilly $x \u2019\u2019\"}'"), client + ': body quotes are doubled');
+    t.ok(code.includes("$cookie.Value = 'a''b$x'"), client + ': cookie value is escaped');
+    t.ok(code.includes("$cookie.Domain = '127.0.0.1'"), client + ': cookie domain has no port');
+  }
+  t.equal(psLiteral("it's"), "'it''s'");
+
+  // When pwsh is available, check that PowerShell parses the literals back to the exact values.
+  const {spawnSync} = require('node:child_process');
+  const values = ['Bearer t0k$n`"', "O'Reilly $(whoami) \u2018x\u2019", 'a\r\nb'];
+  const script = values.map(v => '[Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(' +
+    psLiteral(v) + ')) + "|")').join('\n');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(require('node:path').join(os.tmpdir(), 'ps-literal-'));
+  const file = require('node:path').join(dir, 'probe.ps1');
+  fs.writeFileSync(file, '﻿' + script, 'utf8'); // BOM: Windows PowerShell reads BOM-less files as ANSI
+  const run = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', file], {encoding: 'utf8'});
+  fs.rmSync(dir, {recursive: true, force: true});
+  if (run.error) {
+    t.skip('pwsh not available');
+  } else {
+    const decoded = run.stdout.split('|').filter(Boolean).map(b => Buffer.from(b, 'base64').toString('utf8'));
+    t.deepEqual(decoded, values, 'pwsh round-trips every literal');
+  }
+  t.end();
+});
